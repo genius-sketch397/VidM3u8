@@ -97,8 +97,8 @@ object MediaTools {
             val idx = firstTrack(ex, trackLike)
             if (idx < 0) return null
             ex.selectTrack(idx)
-            val buf = ByteBuffer.allocate(16 * 1024 * 1024)
-            val tmp = ByteArray(16 * 1024 * 1024)
+            val buf = ByteBuffer.allocate(8 * 1024 * 1024)
+            val tmp = ByteArray(8 * 1024 * 1024)
             val sps = ArrayList<ByteArray>()
             val pps = ArrayList<ByteArray>()
             var first = ""
@@ -168,6 +168,169 @@ object MediaTools {
             if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
         }
         return -1
+    }
+
+
+    /**
+     * Joins video and sound with the app's own mp4 writer (Mp4Writer) instead of Android's MediaMuxer, which produced
+     * files that showed a blue picture in ExoPlayer even though VLC played them. Only H.264 + AAC is handled here;
+     * anything else returns a failure so the caller can fall back to [merge].
+     */
+    fun mergeOwn(videoFile: File, audioFile: File?, out: File): MergeResult {
+        var w: Mp4Writer? = null
+        val extractors = ArrayList<MediaExtractor>()
+        try {
+            out.delete()
+            val vx = MediaExtractor().also { extractors.add(it) }
+            vx.setDataSource(videoFile.absolutePath)
+            val vIdx = firstTrack(vx, "video/")
+            if (vIdx < 0) return MergeResult(false, false, "no video track in " + videoFile.name)
+            val vFormat = vx.getTrackFormat(vIdx)
+            val vMime = vFormat.getString(MediaFormat.KEY_MIME) ?: "?"
+            if (vMime != "video/avc") return MergeResult(false, false, "the own mp4 writer only handles H.264, this is $vMime")
+            val scan = scanParamSets(videoFile)
+            if (scan == null || scan.sps.isEmpty() || scan.pps.isEmpty()) {
+                return MergeResult(false, false, "no SPS/PPS found in the stream")
+            }
+            LabLog.add(
+                "Merge (own writer): ${scan.sps.size} SPS, ${scan.pps.size} PPS, first sample NAL types [${scan.firstNals}], " +
+                    "${scan.idrCount} IDR frames in ${scan.samples} samples"
+            )
+            val width = intOf(vFormat, MediaFormat.KEY_WIDTH) ?: return MergeResult(false, false, "no video width")
+            val height = intOf(vFormat, MediaFormat.KEY_HEIGHT) ?: return MergeResult(false, false, "no video height")
+            val mw = Mp4Writer(out)
+            w = mw
+            mw.setVideo(width, height, scan.sps, scan.pps)
+            vx.selectTrack(vIdx)
+
+            // Sound
+            val ax = MediaExtractor().also { extractors.add(it) }
+            ax.setDataSource((audioFile ?: videoFile).absolutePath)
+            val aIdx = firstTrack(ax, "audio/")
+            var audioPlanned = false
+            var audioRate = 48000
+            if (aIdx >= 0) {
+                val aFormat = ax.getTrackFormat(aIdx)
+                val aMime = aFormat.getString(MediaFormat.KEY_MIME) ?: "?"
+                if (aMime != "audio/mp4a-latm") {
+                    return MergeResult(false, false, "the own mp4 writer only handles AAC sound, this is $aMime")
+                }
+                ax.selectTrack(aIdx)
+                val peek = ByteBuffer.allocate(2 * 1024 * 1024)
+                val readable = ax.sampleTrackIndex >= 0 && ax.readSampleData(peek, 0) >= 0
+                if (!readable) {
+                    LabLog.add("Merge: Android cannot read any audio sample, the result will have no sound.")
+                } else {
+                    val rate = intOf(aFormat, MediaFormat.KEY_SAMPLE_RATE) ?: 48000
+                    val ch = intOf(aFormat, MediaFormat.KEY_CHANNEL_COUNT) ?: 2
+                    val asc: ByteArray = if (aFormat.containsKey("csd-0")) {
+                        val bb = aFormat.getByteBuffer("csd-0")!!
+                        ByteArray(bb.remaining()).also { bb.duplicate().get(it) }
+                    } else {
+                        val rates = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000)
+                        val sfi = rates.indexOf(rate).let { if (it < 0) 3 else it }
+                        val v = (2 shl 11) or (sfi shl 7) or (ch shl 3)
+                        byteArrayOf((v shr 8).toByte(), v.toByte())
+                    }
+                    audioRate = rate
+                    mw.setAudio(rate, ch, asc)
+                    audioPlanned = true
+                }
+            }
+
+            // Hardware decoders show garbage if the video starts on a frame that is not a key frame.
+            var skipVideo = 0
+            try {
+                val sx = MediaExtractor().also { extractors.add(it) }
+                sx.setDataSource(videoFile.absolutePath)
+                sx.selectTrack(vIdx)
+                var n = 0
+                var found = -1
+                while (sx.sampleTrackIndex >= 0 && n < 600) {
+                    if ((sx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        found = n
+                        break
+                    }
+                    n++
+                    if (!sx.advance()) break
+                }
+                if (found > 0) skipVideo = found
+            } catch (e: Exception) {
+                // keep everything
+            }
+
+            val sources = ArrayList<Src>()
+            sources.add(Src(vx, 0, "video"))
+            if (audioPlanned) sources.add(Src(ax, 1, "audio"))
+            val buf = ByteBuffer.allocate(8 * 1024 * 1024)
+            val tmp = ByteArray(8 * 1024 * 1024)
+            while (true) {
+                var pick = -1
+                var best = Long.MAX_VALUE
+                for (i in sources.indices) {
+                    val s = sources[i]
+                    if (!s.live) continue
+                    if (s.ex.sampleTrackIndex < 0) {
+                        s.live = false
+                        continue
+                    }
+                    val t = s.ex.sampleTime
+                    if (pick < 0 || t < best) {
+                        best = t
+                        pick = i
+                    }
+                }
+                if (pick < 0) break
+                val s = sources[pick]
+                buf.clear()
+                val size = s.ex.readSampleData(buf, 0)
+                if (size < 0) {
+                    s.live = false
+                    continue
+                }
+                if (s.name == "video" && s.skipped < skipVideo) {
+                    s.skipped++
+                    if (!s.ex.advance()) s.live = false
+                    continue
+                }
+                buf.position(0)
+                buf.get(tmp, 0, size)
+                val t = s.ex.sampleTime
+                if (s.name == "video") {
+                    val sync = (s.ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                    mw.addVideo(tmp, 0, size, t, sync)
+                } else {
+                    s.count += mw.addAudioAdts(tmp, 0, size, t, audioRate).toLong() - 1L
+                }
+                s.count++
+                if (!s.ex.advance()) s.live = false
+            }
+            val counts = sources.joinToString(", ") { it.name + " " + it.count + " samples" }
+            val audioCount = sources.firstOrNull { it.name == "audio" }?.count ?: 0L
+            if (audioPlanned && audioCount == 0L) {
+                mw.abort()
+                w = null
+                return MergeResult(false, false, "the audio track stayed empty ($counts)")
+            }
+            mw.finish()
+            w = null
+            LabLog.add("Merge (own writer): wrote $counts, ${out.length() / 1024} KB")
+            return MergeResult(true, audioCount > 0, null)
+        } catch (e: Exception) {
+            try { w?.abort() } catch (x: Exception) { }
+            out.delete()
+            return MergeResult(false, false, e.javaClass.simpleName + ": " + e.message)
+        } finally {
+            extractors.forEach { try { it.release() } catch (e: Exception) { } }
+        }
+    }
+
+    /** The app's own writer first; Android's muxer only if the own writer cannot handle the streams. */
+    fun mergeBest(videoFile: File, audioFile: File?, out: File): MergeResult {
+        val r = mergeOwn(videoFile, audioFile, out)
+        if (r.ok) return r
+        LabLog.add("Own mp4 writer could not be used (${r.reason}); trying Android's muxer instead.")
+        return merge(videoFile, audioFile, out)
     }
 
     /**
