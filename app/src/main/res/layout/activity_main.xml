@@ -131,6 +131,11 @@
                 android:text="Play result" />
 
             <Button
+                android:id="@+id/btnPlayRaw"
+                style="@style/LabButton"
+                android:text="Play raw .ts" />
+
+            <Button
                 android:id="@+id/btnPlayLink"
                 style="@style/LabButton"
                 android:text="Play link" />

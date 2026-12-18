@@ -26,6 +26,9 @@ class Env(
  * finds out WHICH kind of request gets a 403 (playlist, quality playlist, segment, key...) and what fixes it.
  */
 object Pipeline {
+    /** The file exactly as downloaded, before any conversion. */
+    @Volatile var lastRaw: File? = null
+
 
     /** A query string that the triage found necessary on every URL (some sites need the token everywhere). */
     @Volatile
@@ -332,6 +335,7 @@ object Pipeline {
         val fmp4 = st.video.isFmp4
         val vf = File(env.dir, "${id}_video." + if (fmp4) "mp4" else "ts")
         downloadMedia(st.video, vf, env, "Video")
+        lastRaw = vf
         val (hasV, _) = MediaTools.inspect(vf, "Video file")
         if (!hasV) LabLog.add("Android finds no video in the downloaded file. See the notes above.")
 

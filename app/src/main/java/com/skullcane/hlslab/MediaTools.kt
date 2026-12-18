@@ -85,6 +85,78 @@ object MediaTools {
         }
     }
 
+
+    /** SPS/PPS found in the stream (several different ones can exist) plus what the first sample is made of. */
+    class ParamScan(val sps: List<ByteArray>, val pps: List<ByteArray>, val firstNals: String, val idrCount: Int, val samples: Int)
+
+    /** Walks every video sample once and collects the distinct SPS (nal 7) and PPS (nal 8) it contains. */
+    fun scanParamSets(file: File, trackLike: String = "video/"): ParamScan? {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            val idx = firstTrack(ex, trackLike)
+            if (idx < 0) return null
+            ex.selectTrack(idx)
+            val buf = ByteBuffer.allocate(16 * 1024 * 1024)
+            val tmp = ByteArray(16 * 1024 * 1024)
+            val sps = ArrayList<ByteArray>()
+            val pps = ArrayList<ByteArray>()
+            var first = ""
+            var idr = 0
+            var n = 0
+            val starts = IntArray(4096)
+            while (ex.sampleTrackIndex >= 0) {
+                buf.clear()
+                val size = ex.readSampleData(buf, 0)
+                if (size < 0) break
+                buf.position(0)
+                buf.get(tmp, 0, size)
+                // find NAL starts (after 00 00 01)
+                var cnt = 0
+                var i = 0
+                while (i + 3 < size && cnt < starts.size) {
+                    if (tmp[i].toInt() == 0 && tmp[i + 1].toInt() == 0 && tmp[i + 2].toInt() == 1) {
+                        starts[cnt++] = i + 3
+                        i += 3
+                    } else i++
+                }
+                val sb = if (n == 0) StringBuilder() else null
+                for (k in 0 until cnt) {
+                    val st = starts[k]
+                    if (st >= size) continue
+                    val type = tmp[st].toInt() and 0x1f
+                    sb?.append(type)?.append(' ')
+                    if (type == 5) idr++
+                    if (type == 7 || type == 8) {
+                        var end = if (k + 1 < cnt) starts[k + 1] - 3 else size
+                        while (end > st && tmp[end - 1].toInt() == 0) end--
+                        val nal = tmp.copyOfRange(st, end)
+                        val list = if (type == 7) sps else pps
+                        if (list.none { it.contentEquals(nal) }) list.add(nal)
+                    }
+                }
+                if (n == 0 && sb != null) first = sb.toString().trim()
+                n++
+                if (!ex.advance()) break
+            }
+            return ParamScan(sps, pps, first, idr, n)
+        } catch (e: Exception) {
+            LabLog.add("Merge: could not scan the stream's parameter sets (" + e.message + ")")
+            return null
+        } finally {
+            ex.release()
+        }
+    }
+
+    private fun annexB(sets: List<ByteArray>): ByteBuffer {
+        val out = java.io.ByteArrayOutputStream()
+        for (b in sets) {
+            out.write(byteArrayOf(0, 0, 0, 1))
+            out.write(b)
+        }
+        return ByteBuffer.wrap(out.toByteArray())
+    }
+
     private class Src(val ex: MediaExtractor, val out: Int, val name: String) {
         var live = true
         var count = 0L
@@ -117,6 +189,22 @@ object MediaTools {
             val vIdx = firstTrack(vx, "video/")
             if (vIdx < 0) return MergeResult(false, false, "no video track in " + videoFile.name)
             val vFormat = vx.getTrackFormat(vIdx)
+            // Hardware decoders trust the header of the mp4 and ignore what the stream says later. If this stream
+            // uses more than one SPS/PPS, a header that lists only the first pair gives garbage (blue noise).
+            val scan = scanParamSets(videoFile)
+            if (scan != null) {
+                LabLog.add(
+                    "Merge: stream has ${scan.sps.size} different SPS and ${scan.pps.size} different PPS " +
+                        "(sizes SPS " + scan.sps.joinToString("/") { it.size.toString() } +
+                        ", PPS " + scan.pps.joinToString("/") { it.size.toString() } + "); " +
+                        "first sample holds NAL types [${scan.firstNals}]; ${scan.idrCount} IDR frames in ${scan.samples} samples"
+                )
+                if (scan.sps.isNotEmpty() && scan.pps.isNotEmpty() && (scan.sps.size > 1 || scan.pps.size > 1)) {
+                    vFormat.setByteBuffer("csd-0", annexB(scan.sps))
+                    vFormat.setByteBuffer("csd-1", annexB(scan.pps))
+                    LabLog.add("Merge: all of them are written into the mp4 header")
+                }
+            }
             val m = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = m
 

@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStop: Button
     private lateinit var btnPlay: Button
     private lateinit var btnPlayLink: Button
+    private lateinit var btnPlayRaw: Button
     private lateinit var btnOpen: Button
     private lateinit var btnPaste: Button
 
@@ -89,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         btnStop = findViewById(R.id.btnStop)
         btnPlay = findViewById(R.id.btnPlay)
         btnPlayLink = findViewById(R.id.btnPlayLink)
+        btnPlayRaw = findViewById(R.id.btnPlayRaw)
         btnOpen = findViewById(R.id.btnOpen)
         btnPaste = findViewById(R.id.btnPaste)
 
@@ -118,6 +120,10 @@ class MainActivity : AppCompatActivity() {
         btnStop.setOnClickListener {
             stop.set(true)
             LabLog.add("Stop requested...")
+        }
+        btnPlayRaw.setOnClickListener {
+            val f = Pipeline.lastRaw
+            if (f != null && f.exists()) PlayerActivity.startFile(this, f.absolutePath) else toast("Download something first.")
         }
         btnPlay.setOnClickListener { result?.let { PlayerActivity.startFile(this, it.absolutePath) } }
         btnPlayLink.setOnClickListener {
