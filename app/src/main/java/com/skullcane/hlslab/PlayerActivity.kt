@@ -3,8 +3,9 @@ package com.skullcane.hlslab
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.webkit.CookieManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
@@ -17,7 +18,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -32,12 +35,26 @@ class PlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private lateinit var info: TextView
+    private lateinit var root: FrameLayout
+    private lateinit var btnDecoder: Button
+    private lateinit var btnSurface: Button
+    private var playerView: PlayerView? = null
     private val lines = ArrayList<String>()
+
+    // A frozen blue picture means the phone's hardware decoder (or its surface) is failing on this stream.
+    // Software decoding is the safe default for a test app; the buttons switch to the other options.
+    private var softwareDecoder = true
+    private var textureView = false
 
     private fun note(msg: String) {
         LabLog.add("Player: $msg")
         lines.add(msg)
         info.text = lines.takeLast(8).joinToString("\n")
+    }
+
+    private fun selector(software: Boolean) = MediaCodecSelector { mime, secure, tunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+        if (software) all.sortedBy { if (it.softwareOnly) 0 else 1 } else all.sortedBy { if (it.softwareOnly) 1 else 0 }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,18 +65,58 @@ class PlayerActivity : AppCompatActivity() {
             finish()
             return
         }
-        val root = FrameLayout(this)
-        val view = PlayerView(this)
-        view.useController = true
-        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root = FrameLayout(this)
+        root.setBackgroundColor(0xFF000000.toInt())
         info = TextView(this).apply {
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0x99000000.toInt())
             textSize = 11f
             setPadding(16, 12, 16, 12)
         }
+        btnDecoder = Button(this).apply {
+            textSize = 11f
+            isAllCaps = false
+            setOnClickListener {
+                softwareDecoder = !softwareDecoder
+                startPlayback(true)
+            }
+        }
+        btnSurface = Button(this).apply {
+            textSize = 11f
+            isAllCaps = false
+            setOnClickListener {
+                textureView = !textureView
+                startPlayback(true)
+            }
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(btnDecoder)
+            addView(btnSurface)
+        }
         root.addView(info, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+        root.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         setContentView(root)
+        startPlayback(false)
+    }
+
+    private fun startPlayback(keepPosition: Boolean) {
+        val path = intent.getStringExtra(EXTRA_PATH)
+        val url = intent.getStringExtra(EXTRA_URL)
+        val pos = if (keepPosition) (player?.currentPosition ?: 0L) else 0L
+
+        player?.release()
+        player = null
+        playerView?.let { root.removeView(it) }
+        val view = layoutInflater.inflate(if (textureView) R.layout.player_texture else R.layout.player_surface, root, false) as PlayerView
+        root.addView(view, 0)
+        playerView = view
+
+        btnDecoder.text = "Decoder: " + (if (softwareDecoder) "software" else "hardware") + " (tap to switch)"
+        btnSurface.text = "Surface: " + (if (textureView) "TextureView" else "SurfaceView") + " (tap to switch)"
+        lines.clear()
+        note("decoder preference: " + (if (softwareDecoder) "software first" else "hardware first") +
+            ", surface: " + (if (textureView) "TextureView" else "SurfaceView"))
 
         val headers = HashMap<String, String>()
         intent.getStringExtra(EXTRA_REFERER)?.let { headers["Referer"] = it }
@@ -68,7 +125,10 @@ class PlayerActivity : AppCompatActivity() {
             .setUserAgent(intent.getStringExtra(EXTRA_UA) ?: Opts.DEFAULT_UA)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
-        val exo = ExoPlayer.Builder(this)
+        val renderers = DefaultRenderersFactory(this)
+            .setMediaCodecSelector(selector(softwareDecoder))
+            .setEnableDecoderFallback(true)
+        val exo = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(DefaultDataSource.Factory(this, http)))
             .build()
         player = exo
@@ -82,6 +142,10 @@ class PlayerActivity : AppCompatActivity() {
                 initializationDurationMs: Long
             ) {
                 note("video decoder: $decoderName")
+            }
+
+            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                note("dropped $droppedFrames frames in $elapsedMs ms")
             }
         })
         exo.addListener(object : Player.Listener {
@@ -103,6 +167,10 @@ class PlayerActivity : AppCompatActivity() {
                         )
                     }
                 }
+            }
+
+            override fun onRenderedFirstFrame() {
+                note("first video frame drawn")
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -134,6 +202,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         note("playing " + (path ?: url))
         exo.setMediaItem(item)
+        if (pos > 0) exo.seekTo(pos)
         exo.playWhenReady = true
         exo.prepare()
     }
