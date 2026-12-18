@@ -358,7 +358,7 @@ object Pipeline {
         }
         LabLog.add(if (af != null) "--- merging video and sound ---" else "--- converting to mp4 ---")
         val out = File(env.dir, "${id}_final.mp4")
-        val r = MediaTools.merge(vf, af, out)
+        val r = MediaTools.mergeBest(vf, af, out)
         if (r.ok && out.length() > 0) {
             val (_, hasAudio) = MediaTools.inspect(out, "Final file")
             LabLog.add("Result: ${out.name}" + if (hasAudio) " (video + sound)" else " (video only)")
@@ -367,7 +367,7 @@ object Pipeline {
         LabLog.add("Merge FAILED: ${r.reason}")
         if (af != null) {
             val clean = File(env.dir, "${id}_video_only.mp4")
-            val r2 = MediaTools.merge(vf, null, clean)
+            val r2 = MediaTools.mergeBest(vf, null, clean)
             if (r2.ok && clean.length() > 0) {
                 LabLog.add("Saved a playable video-only mp4: ${clean.name}. The sound is still in ${af.name}.")
                 return clean
