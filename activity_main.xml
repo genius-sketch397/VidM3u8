@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Skullcane HLS Lab: m3u8 test"
+            android:textColor="@color/accent"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/deviceInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnCapture"
+            style="@style/LabButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Capture link from a page (copies the browser's headers)" />
+
+        <EditText
+            android:id="@+id/urlBox"
+            style="@style/LabField"
+            android:layout_marginTop="12dp"
+            android:hint="m3u8 link (master or quality playlist)"
+            android:inputType="textUri|textMultiLine"
+            android:minLines="2" />
+
+        <EditText
+            android:id="@+id/refererBox"
+            style="@style/LabField"
+            android:hint="Referer: the page the link came from (optional)"
+            android:inputType="textUri" />
+
+        <EditText
+            android:id="@+id/cookieBox"
+            style="@style/LabField"
+            android:hint="Cookie (optional)"
+            android:inputType="text" />
+
+        <EditText
+            android:id="@+id/uaBox"
+            style="@style/LabField"
+            android:hint="User agent (optional; default: this phone's WebView)"
+            android:inputType="text" />
+
+        <EditText
+            android:id="@+id/connBox"
+            style="@style/LabField"
+            android:hint="Connections 1-8 (default 4)"
+            android:inputType="number" />
+
+        <CheckBox
+            android:id="@+id/noRange"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Never use Range (single connection)"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/qualityBox"
+            style="@style/LabField"
+            android:hint="Tallest picture to download, e.g. 720 (empty = best)"
+            android:inputType="number" />
+
+        <CheckBox
+            android:id="@+id/noJar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Do not keep cookies the server sets"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPaste"
+                style="@style/LabButton"
+                android:text="Paste" />
+
+            <Button
+                android:id="@+id/btnAnalyze"
+                style="@style/LabButton"
+                android:text="Analyze" />
+
+            <Button
+                android:id="@+id/btnDownload"
+                style="@style/LabButton"
+                android:text="Download" />
+
+            <Button
+                android:id="@+id/btnStop"
+                style="@style/LabButton"
+                android:text="Stop" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnCheck"
+                style="@style/LabButton"
+                android:text="Find 403 cause" />
+
+            <Button
+                android:id="@+id/btnPlay"
+                style="@style/LabButton"
+                android:text="Play result" />
+
+            <Button
+                android:id="@+id/btnPlayRaw"
+                style="@style/LabButton"
+                android:text="Play raw .ts" />
+
+            <Button
+                android:id="@+id/btnPlayLink"
+                style="@style/LabButton"
+                android:text="Play link" />
+
+            <Button
+                android:id="@+id/btnOpen"
+                style="@style/LabButton"
+                android:text="Open with" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnShare"
+                style="@style/LabButton"
+                android:text="Share log" />
+
+            <Button
+                android:id="@+id/btnCopy"
+                style="@style/LabButton"
+                android:text="Copy log" />
+
+            <Button
+                android:id="@+id/btnClear"
+                style="@style/LabButton"
+                android:text="Clear" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:progressTint="@color/accent"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/muted"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/logView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_field"
+            android:fontFamily="monospace"
+            android:minHeight="240dp"
+            android:padding="10dp"
+            android:textColor="@color/text"
+            android:textIsSelectable="true"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>
