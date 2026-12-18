@@ -88,6 +88,7 @@ object MediaTools {
     private class Src(val ex: MediaExtractor, val out: Int, val name: String) {
         var live = true
         var count = 0L
+        var skipped = 0L
     }
 
     private fun firstTrack(ex: MediaExtractor, prefix: String): Int {
@@ -180,6 +181,33 @@ object MediaTools {
             val shift = if (minT != Long.MAX_VALUE) -minT else 0L
             LabLog.add("Merge: first sample times: $firsts" + if (shift != 0L) "(shifting all times by $shift us so the file starts at zero)" else "")
 
+            // Hardware decoders (MediaTek especially) show a frozen blue/green picture when the video starts on a
+            // frame that is not a key frame. TS segments often start mid-GOP, so find the first real key frame and
+            // leave the frames before it out.
+            var skipVideo = 0
+            try {
+                val sx = MediaExtractor().also { extractors.add(it) }
+                sx.setDataSource(videoFile.absolutePath)
+                sx.selectTrack(vIdx)
+                var n = 0
+                var found = -1
+                while (sx.sampleTrackIndex >= 0 && n < 600) {
+                    if ((sx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        found = n
+                        break
+                    }
+                    n++
+                    if (!sx.advance()) break
+                }
+                if (found > 0) skipVideo = found
+                LabLog.add(
+                    "Merge: first key frame is video sample #" + (if (found < 0) "none found in first 600" else found.toString()) +
+                        if (skipVideo > 0) " (leaving out the $skipVideo frames before it)" else ""
+                )
+            } catch (e: Exception) {
+                LabLog.add("Merge: could not look for the first key frame (" + e.message + ")")
+            }
+
             val info = MediaCodec.BufferInfo()
             val buf = ByteBuffer.allocate(16 * 1024 * 1024)
             while (true) {
@@ -204,6 +232,11 @@ object MediaTools {
                 val size = s.ex.readSampleData(buf, 0)
                 if (size < 0) {
                     s.live = false
+                    continue
+                }
+                if (s.name == "video" && s.skipped < skipVideo) {
+                    s.skipped++
+                    if (!s.ex.advance()) s.live = false
                     continue
                 }
                 val flags = if ((s.ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_SYNC_FRAME else 0
